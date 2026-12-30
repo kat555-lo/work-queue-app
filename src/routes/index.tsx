@@ -18,11 +18,13 @@ import { toast } from 'sonner'
 import { Calendar } from '@/components/queue/Calendar'
 import { GigCard } from '@/components/queue/GigCard'
 import { Countdown } from '@/components/queue/Countdown'
+import { YearSummary } from '@/components/queue/YearSummary'
 import { GigForm } from '@/components/queue/GigForm'
 import { UnlockForm } from '@/components/queue/UnlockForm'
 import {
   baht,
   daysBetween,
+  upcomingFirst,
   emptyGig,
   longDate,
   monthTitle,
@@ -35,6 +37,8 @@ import {
   type GigInput,
 } from '@/lib/gigs'
 import { burst, tapEffect } from '@/lib/burst'
+import { readSaved, saveCopy, registerOffline } from '@/lib/offline'
+import { needsPdf, sharePdf } from '@/lib/print'
 
 export const Route = createFileRoute('/')({ component: Home })
 
@@ -52,6 +56,8 @@ const CODE_KEY = 'bn-edit-code'
 function Home() {
   const [gigs, setGigs] = useState<Gig[] | null>(null)
   const [failed, setFailed] = useState(false)
+  // Set while the list comes from the copy kept on this device.
+  const [savedAt, setSavedAt] = useState('')
   const [code, setCode] = useState('')
   const [today, setToday] = useState('')
   const [month, setMonth] = useState('')
@@ -89,10 +95,17 @@ function Home() {
           : {},
       })
       if (!res.ok) throw new Error()
-      setGigs(await res.json())
+      const rows: Gig[] = await res.json()
+      setGigs(rows)
       setFailed(false)
+      setSavedAt('')
+      saveCopy(rows)
     } catch {
-      setFailed(true)
+      const saved = readSaved()
+      if (!saved) return setFailed(true)
+      setGigs(saved.gigs)
+      setFailed(false)
+      setSavedAt(saved.at)
     }
   }, [])
 
@@ -105,6 +118,15 @@ function Home() {
       setCode(sessionStorage.getItem(CODE_KEY) ?? '')
     })
   }, [])
+
+  useEffect(() => registerOffline(), [])
+
+  // Fetch fresh data as soon as the connection returns.
+  useEffect(() => {
+    const retry = () => void load(code)
+    window.addEventListener('online', retry)
+    return () => window.removeEventListener('online', retry)
+  }, [code, load])
 
   // A small ripple wherever a button or link is pressed.
   useEffect(() => {
@@ -157,6 +179,8 @@ function Home() {
         'x-edit-code': encodeURIComponent(code),
       },
       body: body && JSON.stringify(body),
+    }).catch(() => {
+      throw new Error('เชื่อมต่อไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ต')
     })
     if (res.status === 401) {
       lock()
@@ -167,6 +191,19 @@ function Home() {
       throw new Error(data?.error ?? 'ดำเนินการไม่สำเร็จ กรุณาลองใหม่')
     }
     await load(code)
+  }
+
+  function print() {
+    if (!needsPdf()) return window.print()
+    const title =
+      tab === 'history'
+        ? 'ประวัติงาน'
+        : tab === 'calendar' && day
+          ? longDate(day)
+          : monthTitle(month)
+    void sharePdf(title, listed).catch(() =>
+      toast.error('สร้างไฟล์พิมพ์ไม่สำเร็จ'),
+    )
   }
 
   async function share() {
@@ -200,7 +237,7 @@ function Home() {
       ? history
       : tab === 'calendar' && day
         ? inMonth.filter((g) => g.date === day)
-        : inMonth
+        : upcomingFirst(inMonth, today)
   const newGig = (date?: string) =>
     setModal({
       type: 'form',
@@ -243,7 +280,8 @@ function Home() {
             </button>
             <button
               className="icon-btn"
-              onClick={() => window.print()}
+              onClick={print}
+              disabled={gigs === null || !month}
               aria-label="พิมพ์ตารางงาน"
             >
               <Printer size={18} />
@@ -384,6 +422,19 @@ function Home() {
                 <ChevronRight size={18} />
               </button>
             </div>
+          )}
+
+          {savedAt && (
+            <p className="warning no-print" role="status">
+              ออฟไลน์อยู่ · ข้อมูลเมื่อ {savedAt}
+              <button className="link" onClick={() => load(code)}>
+                ลองใหม่
+              </button>
+            </p>
+          )}
+
+          {tab === 'history' && !query && today && (
+            <YearSummary gigs={all} today={today} />
           )}
 
           {tab === 'calendar' && month && (

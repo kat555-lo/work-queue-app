@@ -105,6 +105,36 @@ export const shiftMonth = (month: string, by: number) => {
 export const daysBetween = (from: string, to: string) =>
   Math.round((asUtc(to).getTime() - asUtc(from).getTime()) / 86_400_000)
 
+/** Today and later first, finished shows after, each still in date order. */
+export const upcomingFirst = <T extends { date: string }>(
+  list: T[],
+  today: string,
+) => [
+  ...list.filter((g) => g.date >= today),
+  ...list.filter((g) => g.date < today),
+]
+
+/**
+ * Money for one year, without cancelled shows. `due` counts only shows still
+ * ahead, since nothing records whether a finished show has been paid.
+ */
+export function yearTotals(list: GigInput[], year: string, today: string) {
+  const inYear = list.filter(
+    (g) => g.date.startsWith(year) && g.status !== 'cancelled',
+  )
+  const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
+  return {
+    count: inYear.length,
+    fee: sum(inYear.map((g) => g.fee ?? 0)),
+    deposit: sum(inYear.map((g) => g.deposit ?? 0)),
+    due: sum(
+      inYear
+        .filter((g) => g.date >= today)
+        .map((g) => Math.max((g.fee ?? 0) - (g.deposit ?? 0), 0)),
+    ),
+  }
+}
+
 /** Adds the Thai "o'clock" suffix to clock times, not to free text. */
 export const timeLabel = (value: string) =>
   isClock(value) ? `${value} น.` : value
